@@ -4,139 +4,120 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 **Key features:** load tracing, expert replication, rebalancing under skew.
 
+## Status
+
+Level 1 in progress. See "Levels" for what each one requires.
+
+- [ ] Simulator, balancers, cost model, tests, CI
+- [ ] Trace recording from a real MoE on CUDA
+- [ ] Validation against measured GPU step times
+- [ ] Skew sweep command
+- [ ] README in the standard layout
+- [ ] Owner's GPU runs: record traces, validate, fill the README rows
+
 ## The question
 
-A mixture-of-experts layer sends each token to a few of its experts. Experts
-live on different devices. When the router prefers some experts, the devices
-holding them do more work and every other device waits. The question: when
-routing is skewed, how much throughput is lost, and how much of it do expert
-replication and periodic rebalancing recover, once the cost of moving expert
-weights is counted?
+A mixture-of-experts layer sends each token to a few of its experts, and the
+experts live on different devices. When the router prefers some experts, the
+devices holding them do more work and every other device waits. When routing is
+skewed, how much throughput is lost, and how much do expert replication and
+periodic rebalancing recover once the cost of moving weights is counted?
+
+Two numbers answer it for any trace:
+
+- **Lost**: `1 - even / static`, where `even` is the step time of the same token
+  count spread equally over experts.
+- **Recovered**: `(static - balancer) / (static - even)`. It is negative when a
+  balancer costs more than the skew it removes.
 
 ## The baseline
 
-Static expert parallelism: experts are placed round-robin over the devices
-once at start, one copy of each, and never move. This is what Megatron-LM and
-DeepSpeed-MoE do by default. Step time is the slowest device's compute plus
-its share of the all-to-all transfer.
+Static expert parallelism: experts are dealt round-robin over the devices once,
+one copy each, and never move. Step time is set by the slowest device.
 
-A second reference point is the capacity factor from GShard and Switch
-Transformer: each expert accepts at most `CF * tokens / E` tokens per step and
-drops the rest. This bounds step time at the price of dropped tokens, which
-is an accuracy cost, so it is reported with the fraction dropped.
+A second reference is the capacity factor from GShard and Switch Transformer:
+each expert accepts at most `CF * tokens * top_k / E` assignments per step and
+drops the rest. This bounds step time by discarding work, so it is always
+reported next to the fraction dropped.
 
 ## The hard problem
 
-Predicting next-step expert load from the routing trace so far, and deciding
-which experts to replicate or move, when every move costs a weight transfer
-that stalls the step it happens in. Rebalance too often and the transfers
-cost more than the imbalance they remove. Rebalance too rarely and the
-placement lags the workload. Replication helps hot experts but costs memory
-slots that could hold other experts.
+Predict the next steps' expert load from the routing seen so far, and decide
+which experts to copy or move, when every move is a weight transfer that stalls
+the step it happens in. Moving too often costs more than the imbalance. Moving
+too rarely leaves the placement behind the workload.
 
-## Why a simulator
+## Design
 
-There is no GPU on this machine. So the project is a discrete-step simulator
-driven by real routing traces, recorded by running a small open MoE on the
-CPU and hooking its routers. The simulator's cost model is parameterised by
-constants measured on this CPU and by documented GPU constants from public
-datasheets, and it is validated against step times measured on the CPU model
-with experts pinned to thread groups.
+**System under study.** Expert placement across devices is what the simulator
+models. Its inputs are routing traces recorded from real models on a GPU, and its
+output is checked against measured GPU step times.
 
-### Trace collection
+**Traces.** `moe-lb trace` runs a transformers MoE on CUDA over public text
+(WikiText-2 or IMDB) and hooks each router module, storing the expert ids the
+model itself chose. Default model: `ibm-granite/granite-3.1-1b-a400m-base` (24
+layers, 32 experts, top-8). Second model: `allenai/OLMoE-1B-7B-0924` (16 layers,
+64 experts, top-8). One parquet row per token holds that token's choices for
+every layer; metadata records the model, expert shape, text and library versions.
 
-Model: `ibm-granite/granite-3.1-1b-a400m-base` (1.3 B parameters total,
-0.4 B active, 24 layers, 32 experts per layer, top-8). Chosen because it fits
-in the 15 GB of RAM on this machine with room to spare. OLMoE-1B-7B (7 B
-total) would not. Texts: WikiText-2 test split and a slice of IMDB reviews,
-both public and already cached here. Each trace is a parquet file with one
-row per (sequence, layer, position, slot) holding the chosen expert id and
-its router weight.
+**Cost model.** For one layer and one step:
 
-### Load and cost model
+    compute(d)  = experts_used(d) * weight_bytes / memory_bandwidth
+                + tokens(d) * flops_per_token / flop_rate
+    transfer(d) = 2 * (max(sent(d), received(d)) / link_bandwidth + latency)
+    step        = max over d of (compute(d) + transfer(d)) + migration stall
 
-For a layer and a step (one batch of tokens), the load is the per-expert
-token count. A device's time in a step is
+The factor 2 is dispatch and combine. The migration stall is the busiest
+receiver's new weight bytes over link bandwidth. Constants are NVIDIA's published
+peaks (cited in `src/moe_lb/costs.py`) times achieved fractions, which are
+assumptions and are what validation tests.
 
-    compute(d)  = sum over experts e on d of ( fixed(e) + tokens(e, d) * per_token )
-    transfer(d) = max(bytes_sent(d), bytes_received(d)) / link_bandwidth + latency
-    step        = max over d of ( compute(d) + transfer(d) ) + migration_stall
+**Balancers.**
 
-`fixed` is the cost of touching an expert at all (reading its weights from
-memory once); `per_token` is the expert's FLOPs per token divided by the
-device's achieved FLOP rate. When an expert has several replicas, its tokens
-are split equally among them. Migration stall is the bytes of expert weights
-moved divided by link bandwidth, charged to the step in which the placement
-changes.
+1. `static`: the baseline.
+2. `replicate`: after a warm-up window, give spare slots to the experts with the
+   highest load per copy, then freeze. Isolates what replication alone recovers.
+3. `rebalance`: every K steps, repack all copies from the last window by
+   longest-processing-time-first bin packing, with or without replica slots, and
+   pay for every copy that moves.
+4. `drop`: static placement plus a capacity factor.
+5. `oracle`: repack each step from that step's own counts. A reference for
+   imbalance, and it pays its own migration bill.
 
-Constants: measured on this CPU (Intel Core Ultra 7 155U, 12 cores) for the
-validation, and for H100 and A100 taken from NVIDIA datasheets with the
-sources listed in `src/moe_lb/costs.py`, with an assumed achieved fraction of
-peak that is stated next to every GPU number.
-
-### Simulator
-
-N devices, E experts per layer, a placement map from expert to a set of
-devices, a trace replayed in steps of B tokens. Each balancer sees the counts
-of the steps so far and returns the placement for the next step. The
-simulator charges compute, transfer and migration per step and records the
-per-step time, the load imbalance (max device load over mean), the bytes
-moved and, for capacity dropping, the fraction of tokens dropped.
-
-### Balancers
-
-1. `static`: round-robin, one copy each. The baseline.
-2. `replicate`: a budget of R extra expert slots. Greedy: give the next slot
-   to the expert whose per-replica load from the last window is highest, on
-   the least loaded device that does not already hold it. Replicas are placed
-   once from a warm-up window and then kept (this isolates replication from
-   rebalancing).
-3. `rebalance`: every K steps, re-solve the placement from the last window's
-   counts, replicas included, with longest-processing-time-first bin packing
-   over devices (an assignment problem solved greedily; an LP is overkill for
-   32 experts and a handful of devices). Experts that stay put cost nothing;
-   experts that move are charged a migration stall.
-4. `drop`: static placement plus a capacity factor. Comparison only, with the
-   dropped fraction shown as the accuracy cost.
+**Validation.** `moe-lb validate` runs the real expert weights of the most skewed
+layer over recorded token counts under several placements and compares measured
+step-time ratios with predicted ones. On one GPU it times each device's share in
+turn and compares compute only. Under `torchrun` with one GPU per device it also
+performs the real NCCL all-to-all.
 
 ## Levels
 
-1. **Works.** `uv run moe-lb demo` replays one recorded trace through all four
-   balancers on a simulated 4-device machine and prints step time relative to
-   static. Traces are recorded by `uv run moe-lb trace`. The simulator's
-   skewed-over-balanced step-time ratio is checked against the CPU model with
-   experts pinned to thread groups, and the error is written to
-   `results/validation.json`. Tests on synthetic traces with known skew.
-   CI green.
-2. **Measured.** Throughput under skew for each balancer across trace sets and
-   device counts, in `results/` and the README, including where rebalancing
-   loses to its own transfer cost and where dropping wins on time but loses
-   tokens.
-3. **Hard part.** Load prediction from the trace (not just last window) and a
-   rebalancing rule that decides when a move pays for itself, with tests that
-   show each choice helps against the level-2 numbers.
-4. **Proven.** Failure cases (a device lost mid-run, a burst of one expert),
-   limits, write-up, and a comparison of the simulator against a real
-   multi-GPU run if one becomes available.
-
-## Done means
-
-Level 1 is done when a stranger can clone the repo, run one command, and see
-step time relative to static for every balancer on a real trace; when
-`results/validation.json` reports the simulator's error against the CPU
-measurement; when tests pass on synthetic skewed traces; and when CI is
-green.
+1. **Works.** One command replays a load through every balancer. Traces are
+   recorded and validation runs on a GPU machine. Tests cover known skew. CI green.
+2. **Measured.** `moe-lb sweep` over trace sets, batch sizes, device counts and
+   rebalance periods, with results in `results/` and the README, including where
+   rebalancing loses to its own transfer cost and what dropping discards.
+3. **Hard part.** Load prediction beyond the last window, and a rule that moves an
+   expert only when the move pays for itself, each shown to help by a test.
+4. **Proven.** Device loss mid-run, a burst onto one expert, limits, write-up.
 
 ## Decisions
 
-- 2026-12-25: Granite 3.1 1B-A400M over OLMoE because of RAM (15 GB total,
-  shared with other work). Recorded in the trace metadata.
-- 2026-12-25: equal split of a replicated expert's tokens across replicas.
-  Real systems can split unevenly; equal split is what DeepSeek's EPLB
-  assumes and keeps the model simple.
-- 2026-12-25: migration stall charged in full to the step where the placement
-  changes. Overlapping transfer with compute is a level-3 option, stated as a
-  limit until then.
-- 2026-12-25: greedy LPT bin packing for rebalancing instead of an LP. With
-  32 experts and 4 to 8 devices the greedy solution is within a few percent
-  of optimal and runs in microseconds.
+- 2026-12-25: a replicated expert's tokens split equally over its copies, the
+  assumption made by DeepSeek's EPLB (https://github.com/deepseek-ai/EPLB).
+- 2026-12-25: migration stalls the step in full. Overlapping it with compute is a
+  level 3 option.
+- 2026-12-25: greedy packing instead of a linear program. A test holds it within
+  5% of a lower bound that includes the per-device slot limit. The slot limit
+  matters more than the packing rule: without replica slots, a hot expert must
+  share its device with a full set of others, so some imbalance cannot be packed
+  away.
+- 2026-12-26: traces and validation run the real model on CUDA, and cost
+  constants come from published GPU specifications. Replaces the first design,
+  which measured both on the development machine.
+- 2026-12-26: traces store the router module's own chosen indices, not a top-k
+  recomputed from its logits, so ties and model-specific routing are exact.
+- 2026-12-26: traces store no router weights. No balancer uses them.
+- 2026-12-26: packing uses token counts only. Adding the fixed per-expert cost to
+  each job was tried: no change at the default slot settings, and between 5%
+  better and 3% worse elsewhere.
