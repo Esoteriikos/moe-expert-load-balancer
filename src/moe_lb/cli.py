@@ -39,7 +39,7 @@ def main() -> None:
 
 @main.command()
 @click.option("--trace", type=click.Path(path_type=Path, exists=True), help="Recorded trace.")
-@click.option("--alpha", type=float, help="Generate loads with this Zipf exponent instead.")
+@click.option("--alpha", type=float, help="Generate loads with this skew: 0 even, 1 strong.")
 @click.option("--drift-every", default=0, show_default=True, help="With --alpha: steps per shift.")
 @click.option("--experts", default=32, show_default=True, help="With --alpha.")
 @click.option("--layers", default=4, show_default=True, help="With --alpha.")
@@ -91,7 +91,7 @@ def run(
             steps, layers, experts, tokens_per_step, SYNTHETIC_TOP_K, alpha, drift_every, seed
         )
         shape = SYNTHETIC_SHAPE
-        source = f"generated loads, Zipf alpha={alpha:g}, drift_every={drift_every}, seed={seed}"
+        source = f"generated loads, alpha={alpha:g}, drift_every={drift_every}, seed={seed}"
     try:
         dev = device_costs(device)
     except ValueError as e:

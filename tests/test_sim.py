@@ -5,7 +5,7 @@ from moe_lb import balancers as B
 from moe_lb.costs import PRESETS, DeviceCosts, ExpertShape, device_costs
 from moe_lb.run import RunConfig, compare, lost_to_skew
 from moe_lb.sim import device_compute_s, device_transfer_s, migration, simulate
-from moe_lb.synth import synthetic_loads, zipf_probs
+from moe_lb.synth import popularity, synthetic_loads
 
 SHAPE = ExpertShape(hidden=10, intermediate=10, dtype_bytes=2)  # 600 FLOPs, 600 B, 20 B/token
 # Round numbers: 1 s per token, 10 s per expert touched, 1 s per token on the link.
@@ -110,9 +110,23 @@ def test_capacity_factor_drops_exactly_the_excess():
     assert r.step_s == pytest.approx(50)
 
 
-def test_zipf_probs():
-    assert zipf_probs(8, 0.0) == pytest.approx([1 / 8] * 8)
-    assert zipf_probs(3, 1.0) == pytest.approx(np.array([6, 3, 2]) / 11)
+def test_generated_tokens_pick_distinct_experts():
+    loads = synthetic_loads(6, 2, 16, 200, 4, alpha=3.0, burst=(2, 3))
+    assert (loads.sum(axis=2) == 200 * 4).all()
+    assert loads.max() == 200  # one assignment per token at most
+    assert (loads[2:5].max(axis=2) == 200).all()
+
+
+def test_noise_varies_steps_but_not_the_long_run():
+    calm = synthetic_loads(200, 1, 16, 512, 4, alpha=1.0)[:, 0]
+    noisy = synthetic_loads(200, 1, 16, 512, 4, alpha=1.0, noise=0.5)[:, 0]
+    assert noisy.std(axis=0).mean() > 3 * calm.std(axis=0).mean()
+    assert np.array_equal(np.argsort(calm.mean(axis=0))[-3:], np.argsort(noisy.mean(axis=0))[-3:])
+
+
+def test_popularity():
+    assert popularity(8, 0.0) == pytest.approx([1 / 8] * 8)
+    assert popularity(3, 1.0) == pytest.approx(np.array([6, 3, 2]) / 11)
 
 
 def test_device_lookup(tmp_path):
