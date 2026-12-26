@@ -22,10 +22,13 @@ from .costs import DeviceCosts, ExpertShape
 def device_compute_s(
     counts: np.ndarray, placement: Placement, shape: ExpertShape, dev: DeviceCosts
 ) -> np.ndarray:
-    """Compute seconds per device for one layer and step."""
+    """Compute seconds per device for one layer and step.
+
+    Like the two functions below, accepts a batch of placements ``[..., experts, devices]``.
+    """
     tokens = expert_device_tokens(counts, placement)
-    return (tokens > 0).sum(axis=0) * dev.per_expert_s(shape) + tokens.sum(
-        axis=0
+    return (tokens > 0).sum(axis=-2) * dev.per_expert_s(shape) + tokens.sum(
+        axis=-2
     ) * dev.per_token_s(shape)
 
 
@@ -33,12 +36,21 @@ def device_transfer_s(
     counts: np.ndarray, placement: Placement, shape: ExpertShape, dev: DeviceCosts
 ) -> np.ndarray:
     """All-to-all seconds per device: dispatch to the experts, then combine back."""
-    n = placement.shape[1]
-    remote = 1 - placement.sum(axis=1) / n  # share of an expert's tokens starting elsewhere
-    received = (expert_device_tokens(counts, placement) * remote[:, None]).sum(axis=0)
-    sent = ((counts / n)[:, None] * ~placement).sum(axis=0)
+    n = placement.shape[-1]
+    remote = 1 - placement.sum(axis=-1) / n  # share of an expert's tokens starting elsewhere
+    received = (expert_device_tokens(counts, placement) * remote[..., None]).sum(axis=-2)
+    sent = ((counts / n)[:, None] * ~placement).sum(axis=-2)
     one_way = np.maximum(received, sent) * shape.activation_bytes / dev.link_bytes_per_s
     return 2 * (one_way + dev.link_latency_s)
+
+
+def device_step_s(
+    counts: np.ndarray, placement: Placement, shape: ExpertShape, dev: DeviceCosts
+) -> np.ndarray:
+    """Compute plus transfer seconds per device, without migration."""
+    return device_compute_s(counts, placement, shape, dev) + device_transfer_s(
+        counts, placement, shape, dev
+    )
 
 
 def migration(
