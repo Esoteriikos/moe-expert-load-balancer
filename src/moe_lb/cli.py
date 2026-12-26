@@ -235,20 +235,34 @@ def require_cuda() -> None:
 
 @main.command()
 @click.option("--model", default="ibm-granite/granite-3.1-1b-a400m-base", show_default=True)
-@click.option("--texts", type=click.Choice(["wikitext2", "imdb"]), default="wikitext2")
+@click.option(
+    "--texts",
+    type=click.Choice(["wikitext2", "imdb"]),
+    multiple=True,
+    default=("wikitext2",),
+    show_default=True,
+    help="Repeat to alternate between text sets.",
+)
+@click.option("--block", default=64, show_default=True, help="Sequences per turn when alternating.")
 @click.option("--sequences", default=512, show_default=True)
 @click.option("--seq-len", default=512, show_default=True, help="Tokens per sequence.")
 @click.option("--batch-size", default=8, show_default=True, help="Sequences per forward pass.")
 @click.option("--out", type=click.Path(path_type=Path), help="Default: data/traces/MODEL_TEXTS.")
 def trace(
-    model: str, texts: str, sequences: int, seq_len: int, batch_size: int, out: Path | None
+    model: str,
+    texts: tuple[str, ...],
+    block: int,
+    sequences: int,
+    seq_len: int,
+    batch_size: int,
+    out: Path | None,
 ) -> None:
     """Run an MoE model on the GPU and record where its routers send every token."""
     require_cuda()
     from .tracing import record
 
-    out = out or Path("data/traces") / f"{model.split('/')[-1]}_{texts}.parquet"
-    t = record(model, texts, sequences, seq_len, batch_size)
+    out = out or Path("data/traces") / f"{model.split('/')[-1]}_{'+'.join(texts)}.parquet"
+    t = record(model, list(texts), sequences, seq_len, batch_size, block)
     t.write(out)
     click.echo(f"wrote {out}: {len(t)} tokens, {t.meta.num_layers} MoE layers")
 

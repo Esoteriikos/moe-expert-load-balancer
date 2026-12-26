@@ -8,7 +8,7 @@ from click.testing import CliRunner  # noqa: E402
 
 from moe_lb.cli import main  # noqa: E402
 from moe_lb.trace import Trace  # noqa: E402
-from moe_lb.tracing import moe_layers, trace_model  # noqa: E402
+from moe_lb.tracing import alternate, moe_layers, trace_model  # noqa: E402
 
 COMMON = dict(
     vocab_size=64,
@@ -67,6 +67,12 @@ def test_rows_line_up_with_sequences():
     assert whole.pos[:7].tolist() == [0, 1, 2, 3, 4, 5, 0]
 
 
+def test_alternate_takes_blocks_in_turn():
+    a, b = torch.arange(4)[:, None], torch.arange(10, 14)[:, None]
+    assert alternate([a, b], 2).flatten().tolist() == [0, 1, 10, 11, 2, 3, 12, 13]
+    assert alternate([a], 3).flatten().tolist() == [0, 1, 2, 3]
+
+
 def test_dense_models_are_rejected():
     config = transformers.LlamaConfig(
         **{k: v for k, v in COMMON.items() if k != "num_experts_per_tok"}
@@ -78,7 +84,8 @@ def test_dense_models_are_rejected():
 @pytest.mark.gpu
 def test_trace_command(tmp_path):
     out = tmp_path / "t.parquet"
-    args = ["trace", "--sequences", "4", "--seq-len", "64", "--out", str(out)]
+    args = ["trace", "--texts", "wikitext2", "--texts", "imdb", "--block", "1"]
+    args += ["--sequences", "4", "--seq-len", "64", "--out", str(out)]
     res = CliRunner().invoke(main, args)
     assert res.exit_code == 0, res.output
     t = Trace.read(out)
