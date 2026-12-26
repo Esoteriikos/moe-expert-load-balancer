@@ -70,9 +70,8 @@ def migration(
 
 @dataclass
 class SimResult:
-    """Per-step, per-layer arrays ``[steps, layers]`` for one balancer."""
+    """Per-step, per-layer arrays ``[steps, layers]`` for one policy."""
 
-    balancer: str
     compute_s: np.ndarray  # of the slowest device
     transfer_s: np.ndarray  # of the slowest device
     migration_s: np.ndarray
@@ -95,10 +94,9 @@ class SimResult:
     def dropped_fraction(self) -> float:
         return float(self.dropped.sum() / self.assignments)
 
-    def summary(self) -> dict[str, float | str]:
+    def summary(self) -> dict[str, float]:
         steps = len(self.compute_s)
         return {
-            "balancer": self.balancer,
             "step_s": self.step_s,
             "compute_s": float(self.compute_s.sum() / steps),
             "transfer_s": float(self.transfer_s.sum() / steps),
@@ -116,7 +114,6 @@ def simulate(
     dev: DeviceCosts,
     num_devices: int,
     capacity_factor: float | None = None,
-    name: str | None = None,
     lose: tuple[int, int] | None = None,
 ) -> SimResult:
     """Replay ``loads`` ``[steps, layers, experts]``; one fresh balancer per layer.
@@ -130,7 +127,6 @@ def simulate(
     moved, dropped = np.zeros((steps, layers), dtype=np.int64), np.zeros((steps, layers))
     for layer in range(layers):
         balancer = make_balancer(layer)
-        name = name or balancer.name
         previous: Placement | None = None
         devices = num_devices
         for s in range(steps):
@@ -155,6 +151,4 @@ def simulate(
             compute[at], transfer[at] = c[slowest], t[slowest]
             tokens = expert_device_tokens(counts, placement).sum(axis=0)
             imbalance[at] = tokens.max() / tokens.mean()
-    return SimResult(
-        name or "", compute, transfer, stall, imbalance, moved, dropped, int(loads.sum())
-    )
+    return SimResult(compute, transfer, stall, imbalance, moved, dropped, int(loads.sum()))

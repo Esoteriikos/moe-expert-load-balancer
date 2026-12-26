@@ -78,7 +78,6 @@ class Payback(Placed):
     ) -> None:
         self.shape, self.dev, self.extra_slots = shape, dev, extra_slots
         self.forecast = forecast or SinceShift()
-        self.name = f"payback(+{extra_slots})"
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         self._start(history, num_devices)

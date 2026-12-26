@@ -1,0 +1,23 @@
+name: results
+
+# Reruns the experiments on generated loads. Started by hand; download the files from
+# the run and commit them under results/.
+on: workflow_dispatch
+
+jobs:
+  generated-loads:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: uv run moe-lb decision-time --out results/decision_time.csv
+      - run: uv run moe-lb sweep --alpha 0.4 --alpha 0.8 --alpha 1.2 --out results/sweep_generated.csv
+      - run: uv run moe-lb stress --alpha 0.8 --out results/stress_generated.csv
+      - run: lscpu | grep "Model name" | tee results/machine.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results
+          path: results/

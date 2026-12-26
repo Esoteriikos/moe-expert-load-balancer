@@ -2,30 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
 
 from . import balancers as B
+from .balancers import Balancer
 from .costs import DeviceCosts, ExpertShape
 from .forecast import LastWindow, SinceShift
 from .payback import Payback
 from .sim import simulate
-
-# Row order of compare(). Unlike the balancer names these do not carry settings.
-POLICIES = (
-    "static",
-    "replicate",
-    "eplb",
-    "rebalance",
-    "rebalance+replicas",
-    "rebalance+forecast",
-    "payback",
-    "payback+forecast",
-    "oracle",
-    "drop",
-    "even",
-)
 
 
 @dataclass(frozen=True)
@@ -37,59 +24,57 @@ class RunConfig:
     capacity_factor: float = 1.25
 
 
+def policies(
+    shape: ExpertShape, dev: DeviceCosts, cfg: RunConfig
+) -> dict[str, Callable[[], Balancer]]:
+    """Every policy that keeps all tokens and sees only the past, by name.
+
+    ``dev`` is what the payback policies believe the hardware costs. Policies with
+    ``+forecast`` average the load since it last shifted, the others a fixed window.
+    """
+    x, window = cfg.extra_slots, LastWindow(cfg.window)
+    return {
+        "static": B.Static,
+        "replicate": lambda: B.Replicate(x, warmup=cfg.window),
+        "eplb": lambda: B.Eplb(x, cfg.every, cfg.window),
+        "rebalance": lambda: B.Rebalance(0, cfg.every, window),
+        "rebalance+replicas": lambda: B.Rebalance(x, cfg.every, window),
+        "rebalance+forecast": lambda: B.Rebalance(x, cfg.every, SinceShift()),
+        "payback": lambda: Payback(shape, dev, x, window),
+        "payback+forecast": lambda: Payback(shape, dev, x, SinceShift()),
+    }
+
+
+def even_loads(loads: np.ndarray) -> np.ndarray:
+    """The same token counts spread equally over the experts."""
+    return np.broadcast_to(loads.mean(axis=2, keepdims=True), loads.shape)
+
+
 def compare(
     loads: np.ndarray, shape: ExpertShape, dev: DeviceCosts, cfg: RunConfig
 ) -> list[dict[str, float | str]]:
-    """One summary per balancer, ``static`` first and ``even`` last.
+    """One row per policy, ``static`` first, then three references: ``oracle``, ``drop``
+    and ``even`` last.
 
-    The balancers with ``+forecast`` average the load since it last shifted; the others
-    average a fixed window. ``even`` replays the same token counts spread equally over the
-    experts, which is static placement without skew. Every row carries ``vs_static`` (step
-    time ratio) and ``recovered``, the share of the static-to-even gap that was closed.
+    ``even`` is static placement on even routing, so without skew. Every row carries
+    ``vs_static`` (step time ratio) and ``recovered``, the share of the static-to-even gap
+    that was closed.
     """
 
     def run(make, load=loads, **kw):
         return simulate(load, make, shape, dev, cfg.num_devices, **kw).summary()
 
-    x = cfg.extra_slots
-    rows = [
-        run(lambda _: B.Static()),
-        run(lambda _: B.Replicate(x, warmup=cfg.window)),
-        run(lambda _: B.Eplb(x, cfg.every, cfg.window)),
-        run(lambda _: B.Rebalance(0, cfg.every, LastWindow(cfg.window))),
-        run(lambda _: B.Rebalance(x, cfg.every, LastWindow(cfg.window))),
-        run(
-            lambda _: B.Rebalance(x, cfg.every, SinceShift()),
-            name=f"rebalance(+{x},every={cfg.every},forecast)",
-        ),
-        run(
-            lambda _: Payback(shape, dev, x, LastWindow(cfg.window)),
-            name=f"payback(+{x})",
-        ),
-        run(
-            lambda _: Payback(shape, dev, x, SinceShift()),
-            name=f"payback(+{x},forecast)",
-        ),
-        run(lambda layer: B.Oracle(loads[:, layer], x)),
-        run(
-            lambda _: B.Static(),
-            capacity_factor=cfg.capacity_factor,
-            name=f"drop(cf={cfg.capacity_factor:g})",
-        ),
-        run(
-            lambda _: B.Static(),
-            np.broadcast_to(loads.mean(axis=2, keepdims=True), loads.shape),
-            name="even",
-        ),
-    ]
-    static, even = rows[0]["step_s"], rows[-1]["step_s"]
+    rows = {name: run(lambda _, m=make: m()) for name, make in policies(shape, dev, cfg).items()}
+    rows["oracle"] = run(lambda layer: B.Oracle(loads[:, layer], cfg.extra_slots))
+    rows["drop"] = run(lambda _: B.Static(), capacity_factor=cfg.capacity_factor)
+    rows["even"] = run(lambda _: B.Static(), even_loads(loads))
+    static, even = rows["static"]["step_s"], rows["even"]["step_s"]
     gap = static - even
-    for policy, r in zip(POLICIES, rows, strict=True):
-        r["policy"] = policy
+    for r in rows.values():
         r["vs_static"] = r["step_s"] / static
         # Below a 0.1% gap there is no skew worth recovering and the ratio is noise.
         r["recovered"] = (static - r["step_s"]) / gap if gap > 1e-3 * static else float("nan")
-    return rows
+    return [{"policy": name, **r} for name, r in rows.items()]
 
 
 def lost_to_skew(rows: list[dict[str, float | str]]) -> float:
@@ -98,13 +83,13 @@ def lost_to_skew(rows: list[dict[str, float | str]]) -> float:
 
 
 def format_table(rows: list[dict[str, float | str]]) -> str:
-    head = ["balancer", "us/step", "vs static", "recovered", "compute", "transfer", "migration"]
+    head = ["policy", "us/step", "vs static", "recovered", "compute", "transfer", "migration"]
     head += ["imbalance", "MB moved/step", "dropped"]
     cells = [head]
     for r in rows:
         cells.append(
             [
-                str(r["balancer"]),
+                str(r["policy"]),
                 f"{r['step_s'] * 1e6:.1f}",
                 f"{r['vs_static']:.3f}",
                 "-" if np.isnan(r["recovered"]) else f"{r['recovered']:.0%}",
