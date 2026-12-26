@@ -132,7 +132,7 @@ class Replicate:
 class Rebalance:
     """Repacks every ``every`` steps from the mean counts of the last ``window``.
 
-    It moves whether or not the move pays for itself; that decision is level 3.
+    It moves whether or not the move pays for itself.
     """
 
     def __init__(self, extra_slots: int = 0, every: int = 8, window: int = 8) -> None:
