@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from moe_lb import balancers as B
-from moe_lb.synth import zipf_probs
+from moe_lb.synth import popularity
 
 
 def device_tokens(counts, p):
@@ -30,7 +30,7 @@ def test_pack_is_close_to_the_lower_bound(devices, extra, alpha):
     slack = 1.17 if (devices, extra, alpha) == (8, 8, 1.5) else 1.08
     rng = np.random.default_rng(0)
     for _ in range(50):
-        counts = rng.multinomial(4096, zipf_probs(32, alpha)).astype(float)
+        counts = rng.multinomial(4096, popularity(32, alpha)).astype(float)
         p = B.pack(counts, devices, extra)
         assert (p.sum(axis=1) >= 1).all()
         assert (p.sum(axis=0) <= B.slots_per_device(32, devices, extra)).all()
@@ -39,7 +39,7 @@ def test_pack_is_close_to_the_lower_bound(devices, extra, alpha):
 
 
 def test_pack_beats_round_robin_on_skew():
-    counts = zipf_probs(32, 1.0) * 10000
+    counts = popularity(32, 1.0) * 10000
     static = device_tokens(counts, B.round_robin(32, 4)).max()
     assert device_tokens(counts, B.pack(counts, 4)).max() < 0.8 * static
 
