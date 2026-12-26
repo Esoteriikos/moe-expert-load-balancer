@@ -36,11 +36,14 @@ def slots_per_device(num_experts: int, num_devices: int, extra_slots: int) -> in
 
 
 def expert_device_tokens(counts: np.ndarray, placement: Placement) -> np.ndarray:
-    """Tokens each device processes for each expert, split equally over copies."""
-    copies = placement.sum(axis=1)
+    """Tokens each device processes for each expert, split equally over copies.
+
+    ``placement`` may carry leading batch dimensions: ``[..., experts, devices]``.
+    """
+    copies = placement.sum(axis=-1)
     if (copies == 0).any():
         raise ValueError("placement leaves an expert without a device")
-    return (counts / copies)[:, None] * placement
+    return (counts / copies)[..., None] * placement
 
 
 def add_replicas(counts: np.ndarray, placement: Placement, extra_slots: int) -> Placement:

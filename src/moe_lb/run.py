@@ -9,6 +9,7 @@ import numpy as np
 from . import balancers as B
 from .costs import DeviceCosts, ExpertShape
 from .forecast import LastWindow, SinceShift
+from .payback import Payback
 from .sim import simulate
 
 # Row order of compare(). Unlike the balancer names these do not carry settings.
@@ -19,6 +20,8 @@ POLICIES = (
     "rebalance",
     "rebalance+replicas",
     "rebalance+forecast",
+    "payback",
+    "payback+forecast",
     "oracle",
     "drop",
     "even",
@@ -58,6 +61,14 @@ def compare(
         run(
             lambda _: B.Rebalance(x, cfg.every, SinceShift()),
             name=f"rebalance(+{x},every={cfg.every},forecast)",
+        ),
+        run(
+            lambda _: Payback(shape, dev, x, LastWindow(cfg.window)),
+            name=f"payback(+{x})",
+        ),
+        run(
+            lambda _: Payback(shape, dev, x, SinceShift()),
+            name=f"payback(+{x},forecast)",
         ),
         run(lambda layer: B.Oracle(loads[:, layer], x)),
         run(
