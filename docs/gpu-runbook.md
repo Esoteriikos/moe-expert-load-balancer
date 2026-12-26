@@ -27,25 +27,24 @@ About 3 minutes with the Granite download (2.7 GB). Nothing may be skipped.
 ## 3. Record traces
 
 ```bash
-uv run --no-sync moe-lb trace --texts wikitext2
-uv run --no-sync moe-lb trace --texts imdb
-uv run --no-sync moe-lb trace --texts wikitext2 --model allenai/OLMoE-1B-7B-0924
-uv run --no-sync moe-lb trace --texts imdb --model allenai/OLMoE-1B-7B-0924
+for model in ibm-granite/granite-3.1-1b-a400m-base allenai/OLMoE-1B-7B-0924; do
+  uv run --no-sync moe-lb trace --model $model --texts wikitext2
+  uv run --no-sync moe-lb trace --model $model --texts imdb
+  uv run --no-sync moe-lb trace --model $model --texts wikitext2 --texts imdb
+done
 ```
 
-About 15 minutes, mostly the OLMoE download (14 GB). Writes `data/traces/*.parquet`. The steps below read them.
+About 20 minutes, mostly the OLMoE download (14 GB). Writes six files, `data/traces/MODEL_TEXTS.parquet`. The last command of each round alternates between the two text sets every 64 sequences, so the load shifts as traffic changes.
 
-## 4. Throughput under skew
+## 4. Policies on recorded traces
 
 ```bash
-uv run --no-sync moe-lb sweep --out results/sweep.csv \
-  --trace data/traces/granite-3.1-1b-a400m-base_wikitext2.parquet \
-  --trace data/traces/granite-3.1-1b-a400m-base_imdb.parquet \
-  --trace data/traces/OLMoE-1B-7B-0924_wikitext2.parquet \
-  --trace data/traces/OLMoE-1B-7B-0924_imdb.parquet
+traces=$(printf -- '--trace %s ' data/traces/*.parquet)
+uv run --no-sync moe-lb sweep $traces --out results/sweep_recorded.csv
+uv run --no-sync moe-lb stress $traces --out results/stress_recorded.csv
 ```
 
-About 20 minutes, on the CPU. Writes `results/sweep.csv`.
+About 40 minutes on the CPU of an 8-core machine. Writes `results/sweep_recorded.csv` and `results/stress_recorded.csv`.
 
 ## 5. Predicted against measured compute
 

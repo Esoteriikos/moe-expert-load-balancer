@@ -56,6 +56,12 @@ def token_chunks(texts: str, tokenizer, sequences: int, seq_len: int) -> torch.T
     raise ValueError(f"{texts} has {len(ids)} tokens, fewer than the {need} requested")
 
 
+def alternate(sets: list[torch.Tensor], block: int) -> torch.Tensor:
+    """``block`` sequences from each set in turn, so the routed load shifts between them."""
+    blocks = [s.split(block) for s in sets]
+    return torch.cat([b for turn in zip(*blocks, strict=True) for b in turn])
+
+
 def trace_model(
     model: nn.Module, tokens: torch.Tensor, model_name: str, texts: str, batch_size: int = 8
 ) -> Trace:
@@ -106,9 +112,16 @@ def trace_model(
     return Trace(meta, seq, np.tile(np.arange(seq_len), sequences), experts)
 
 
-def record(model_name: str, texts: str, sequences: int, seq_len: int, batch_size: int) -> Trace:
-    """Load ``model_name`` on the GPU in BF16 and trace it over ``texts``."""
+def record(
+    model_name: str, texts: list[str], sequences: int, seq_len: int, batch_size: int, block: int
+) -> Trace:
+    """Load ``model_name`` on the GPU in BF16 and trace it over ``texts``.
+
+    With several text sets, each supplies an equal share of ``sequences``, ``block`` at a
+    time.
+    """
     tokenizer = transformers.AutoTokenizer.from_pretrained(model_name)
-    tokens = token_chunks(texts, tokenizer, sequences, seq_len)
+    share = sequences // len(texts)
+    tokens = alternate([token_chunks(t, tokenizer, share, seq_len) for t in texts], block)
     model = transformers.AutoModelForCausalLM.from_pretrained(model_name, dtype=torch.bfloat16)
-    return trace_model(model.to("cuda").eval(), tokens, model_name, texts, batch_size)
+    return trace_model(model.to("cuda").eval(), tokens, model_name, "+".join(texts), batch_size)
