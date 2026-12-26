@@ -6,14 +6,28 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 ## Status
 
-Level 1 in progress. See "Levels" for what each one requires.
+Level 1: the code is complete; the GPU runs are not done yet.
 
 - [x] Simulator, balancers, cost model, tests, CI
-- [ ] Trace recording from a real MoE on CUDA
-- [ ] Validation against measured GPU step times
-- [ ] Skew sweep command
-- [ ] README in the standard layout
-- [ ] Owner's GPU runs: record traces, validate, fill the README rows
+- [x] Trace recording from a real MoE on CUDA (`moe-lb trace`)
+- [x] Validation against measured GPU step times (`moe-lb validate`)
+- [x] Skew sweep command (`moe-lb sweep`)
+- [x] README in the standard layout
+- [ ] Owner's GPU runs: record traces, validate, sweep, fill the README rows
+
+What has run so far: the unit tests, including trace recording on tiny randomly
+initialised models of four families and the token exchange between two gloo
+processes. The three commands above have not run on CUDA, so the tests marked `gpu`
+are the first thing to run there: `uv run --no-sync pytest -m gpu`.
+
+Level 2 needs the sweep over recorded traces. A sweep over generated loads
+(`moe-lb sweep --alpha 0.5 --alpha 1 --steps 96 --drift-every 32`) shows what to look
+for. Counting both rebalancing policies, moving on a fixed period was slower than
+static placement in 38 of 48 cases at 1,024 tokens per step and 6 of 48 at 4,096: a
+move costs the same whatever the batch size, and small batches save less time per
+step. A period of 32 steps lost most often because it lined up with the generated
+drift, so each new placement was stale on arrival. Those are the cases the level 3
+rule has to fix.
 
 ## The question
 
