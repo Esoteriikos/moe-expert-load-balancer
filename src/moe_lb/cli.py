@@ -1,0 +1,123 @@
+"""Command line entry point."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import asdict
+from pathlib import Path
+
+import click
+
+from . import __version__
+from .costs import PRESETS, ExpertShape, device_costs
+from .run import RunConfig, compare, format_table, lost_to_skew
+from .synth import synthetic_loads
+from .trace import Trace
+
+# Generated loads use the expert shape of Granite 3.1 1B-A400M, the default trace model.
+SYNTHETIC_SHAPE = ExpertShape(hidden=1024, intermediate=512)
+SYNTHETIC_TOP_K = 8
+
+
+def git_commit() -> str:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+@click.group()
+@click.version_option(__version__)
+def main() -> None:
+    """Compare expert placement policies for mixture-of-experts models."""
+
+
+@main.command()
+@click.option("--trace", type=click.Path(path_type=Path, exists=True), help="Recorded trace.")
+@click.option("--alpha", type=float, help="Generate loads with this Zipf exponent instead.")
+@click.option("--drift-every", default=0, show_default=True, help="With --alpha: steps per shift.")
+@click.option("--experts", default=32, show_default=True, help="With --alpha.")
+@click.option("--layers", default=4, show_default=True, help="With --alpha.")
+@click.option("--steps", default=64, show_default=True, help="With --alpha.")
+@click.option(
+    "--order",
+    type=click.Choice(["sequential", "shuffled"]),
+    default="sequential",
+    show_default=True,
+    help="With --trace: how tokens are batched.",
+)
+@click.option("--seed", default=0, show_default=True)
+@click.option("--tokens-per-step", default=4096, show_default=True)
+@click.option("--devices", default=4, show_default=True, help="Number of devices.")
+@click.option("--device", default="h100-nvlink", show_default=True, help=", ".join(PRESETS))
+@click.option("--extra-slots", default=4, show_default=True, help="Replica slots per layer.")
+@click.option("--every", default=8, show_default=True, help="Steps between rebalances.")
+@click.option("--window", default=8, show_default=True, help="Steps of history used.")
+@click.option("--capacity-factor", default=1.25, show_default=True)
+@click.option("--json", "json_out", type=click.Path(path_type=Path), help="Also write JSON here.")
+def run(
+    trace: Path | None,
+    alpha: float | None,
+    drift_every: int,
+    experts: int,
+    layers: int,
+    steps: int,
+    order: str,
+    seed: int,
+    tokens_per_step: int,
+    devices: int,
+    device: str,
+    extra_slots: int,
+    every: int,
+    window: int,
+    capacity_factor: float,
+    json_out: Path | None,
+) -> None:
+    """Replay one load through every balancer and compare step times."""
+    if (trace is None) == (alpha is None):
+        raise click.UsageError("give exactly one of --trace and --alpha")
+    if trace is not None:
+        t = Trace.read(trace)
+        loads = t.loads(tokens_per_step, order, seed)
+        shape = ExpertShape(t.meta.hidden_size, t.meta.expert_intermediate_size)
+        source = f"{t.meta.model} on {t.meta.texts}, {order}"
+    else:
+        loads = synthetic_loads(
+            steps, layers, experts, tokens_per_step, SYNTHETIC_TOP_K, alpha, drift_every, seed
+        )
+        shape = SYNTHETIC_SHAPE
+        source = f"generated loads, Zipf alpha={alpha:g}, drift_every={drift_every}, seed={seed}"
+    try:
+        dev = device_costs(device)
+    except ValueError as e:
+        raise click.BadParameter(str(e), param_hint="--device") from e
+    cfg = RunConfig(devices, extra_slots, every, window, capacity_factor)
+    rows = compare(loads, shape, dev, cfg)
+    click.echo(source)
+    click.echo(
+        f"{loads.shape[0]} steps x {loads.shape[1]} layers x {loads.shape[2]} experts, "
+        f"{tokens_per_step} tokens/step, {devices} x {dev.name}"
+    )
+    click.echo(f"skew costs static placement {lost_to_skew(rows):.1%} of its throughput\n")
+    click.echo(format_table(rows))
+    if json_out:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "source": source,
+            "tokens_per_step": tokens_per_step,
+            "shape": asdict(shape),
+            "device": asdict(dev),
+            "config": asdict(cfg),
+            "commit": git_commit(),
+            "lost_to_skew": lost_to_skew(rows),
+            "rows": rows,
+        }
+        json_out.write_text(json.dumps(report, indent=2) + "\n")
+        click.echo(f"\nwrote {json_out}")
+
+
+if __name__ == "__main__":
+    main()
