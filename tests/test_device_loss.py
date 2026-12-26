@@ -65,3 +65,16 @@ def test_payback_runs_faster_than_static_after_the_loss():
     static = simulate(loads, lambda _: B.Static(), SHAPE, H100, 4, lose=(48, 0))
     payback = simulate(loads, lambda _: Payback(SHAPE, H100, 4), SHAPE, H100, 4, lose=(48, 0))
     assert payback.steps_s[49:].mean() < 0.95 * static.steps_s[49:].mean()
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_late_decisions_use_only_older_steps(policy):
+    loads = synthetic_loads(40, 1, 32, 1024, 8, alpha=0.8)
+    changed = loads.copy()
+    changed[30:] = loads[30:, :, ::-1]
+    make = lambda _: POLICIES[policy]()  # noqa: E731
+    a = simulate(loads, make, SHAPE, H100, 4, lag=6)
+    b = simulate(changed, make, SHAPE, H100, 4, lag=6)
+    # The change at step 30 first reaches a decision at step 37.
+    assert np.array_equal(a.bytes_moved[:37], b.bytes_moved[:37])
+    assert np.isfinite(a.steps_s).all()

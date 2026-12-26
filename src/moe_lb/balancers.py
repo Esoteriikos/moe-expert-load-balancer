@@ -133,12 +133,10 @@ class Placed:
 
     _current: Placement | None = None
 
-    def _start(self, history: np.ndarray, num_devices: int) -> bool:
-        """Create the first placement. True if there was none."""
-        if self._current is not None:
-            return False
-        self._current = round_robin(history.shape[1], num_devices)
-        return True
+    def _start(self, history: np.ndarray, num_devices: int) -> None:
+        """Create the first placement if there is none."""
+        if self._current is None:
+            self._current = round_robin(history.shape[1], num_devices)
 
     def lose_device(self, device: int, history: np.ndarray) -> None:
         self._current = rehome(self._current, device, history[-8:].mean(axis=0))
@@ -180,7 +178,8 @@ class Rebalance(Placed):
         self.forecast = forecast or LastWindow()
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        if not self._start(history, num_devices) and len(history) % self.every == 0:
+        self._start(history, num_devices)
+        if len(history) and len(history) % self.every == 0:
             counts = history[-self.forecast.span(history) :].mean(axis=0)
             self._current = relabel(pack(counts, num_devices, self.extra_slots), self._current)
         return self._current
@@ -218,7 +217,8 @@ class Eplb(Placed):
         self.extra_slots, self.every, self.window = extra_slots, every, window
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        if not self._start(history, num_devices) and len(history) % self.every == 0:
+        self._start(history, num_devices)
+        if len(history) and len(history) % self.every == 0:
             counts = history[-self.window :].mean(axis=0)
             self._current = eplb_pack(counts, num_devices, self.extra_slots)
         return self._current

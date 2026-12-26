@@ -198,7 +198,7 @@ def sweep(
 @click.option("--device", default="h100-nvlink", show_default=True)
 @click.option("--out", type=click.Path(path_type=Path), default=Path("results/stress.csv"))
 def stress(traces, alphas, loads, seeds, steps, tokens_per_step, devices, device, out) -> None:
-    """Lose a device, burst onto one expert, and plan with wrong hardware figures."""
+    """Lose a device, decide late, burst onto one expert, plan with wrong hardware figures."""
     sources = _sources(traces, alphas, loads, seeds=seeds, steps=steps)
     rows = run_stress(sources, tokens_per_step, devices, device)
     write_csv(out, [{**r, "commit": git_commit()} for r in rows])

@@ -115,12 +115,15 @@ def simulate(
     num_devices: int,
     capacity_factor: float | None = None,
     lose: tuple[int, int] | None = None,
+    lag: int = 0,
 ) -> SimResult:
     """Replay ``loads`` ``[steps, layers, experts]``; one fresh balancer per layer.
 
     ``capacity_factor`` caps every expert at that multiple of the mean expert load
     of the step and drops the excess. ``lose = (step, device)`` takes a device away before
     that step; experts that lived only there are reloaded from host memory.
+    With ``lag``, each placement is chosen from counts that end that many steps earlier, as
+    when decisions are computed in the background.
     """
     steps, layers, _ = loads.shape
     compute, transfer, stall, imbalance = (np.zeros((steps, layers)) for _ in range(4))
@@ -135,7 +138,7 @@ def simulate(
                 balancer.lose_device(lose[1], loads[:s, layer])
                 previous = np.delete(previous, lose[1], axis=1)
                 devices -= 1
-            placement = balancer.placement(loads[:s, layer], devices)
+            placement = balancer.placement(loads[: max(s - lag, 0), layer], devices)
             # The first placement is model loading, not migration.
             if previous is not None and placement is not previous:
                 stall[at], moved[at] = migration(previous, placement, shape, dev)
