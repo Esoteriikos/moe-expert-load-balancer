@@ -113,7 +113,7 @@ def _sweep_job(source: Source, tokens: int, n: int, device: str, every: int) -> 
 def run_stress(
     sources: list[Source], tokens_per_step: Iterable[int], devices: Iterable[int], device: str
 ) -> list[dict]:
-    """Every policy under a lost device, bursts, and wrong hardware figures."""
+    """Every policy under a lost device, late decisions, bursts and wrong hardware figures."""
     return _parallel(_stress_job, itertools.product(sources, tokens_per_step, devices, [device]))
 
 
@@ -122,7 +122,7 @@ def _stress_job(source: Source, tokens: int, n: int, device: str) -> list[dict]:
     cfg = _config(n)
     out = []
 
-    def record(scenario: str, name: str, loads: np.ndarray, shape, actual=believed, lose=None):
+    def record(scenario: str, name: str, loads: np.ndarray, shape, actual=believed, **kw):
         event = len(loads) // 2
 
         def row(policy: str, r: SimResult, static_s: float) -> dict:
@@ -145,14 +145,15 @@ def _stress_job(source: Source, tokens: int, n: int, device: str) -> list[dict]:
 
         static_s = 0.0
         for policy, make in policies(shape, believed, cfg).items():
-            r = simulate(loads, lambda _, m=make: m(), shape, actual, n, lose=lose)
+            r = simulate(loads, lambda _, m=make: m(), shape, actual, n, **kw)
             static_s = static_s or r.step_s  # static comes first
             out.append(row(policy, r, static_s))
-        r = simulate(even_loads(loads), lambda _: Static(), shape, actual, n, lose=lose)
+        r = simulate(even_loads(loads), lambda _: Static(), shape, actual, n, **kw)
         out.append(row("even", r, static_s))
 
     for name, loads, shape in source.load(tokens):
         record("device lost", name, loads, shape, lose=(len(loads) // 2, 0))
+        record("8 steps late", name, loads, shape, lag=8)
         for label, change in (("half", 0.5), ("double", 2.0)):
             link = replace(believed, link_fraction=believed.link_fraction * change)
             record(f"link {label}", name, loads, shape, actual=link)
@@ -205,4 +206,5 @@ def write_csv(path: Path, rows: list[dict]) -> None:
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, rows[0], lineterminator="\n")
         writer.writeheader()
-        writer.writerows(rows)
+        for row in rows:
+            writer.writerow({k: f"{v:.6g}" if isinstance(v, float) else v for k, v in row.items()})

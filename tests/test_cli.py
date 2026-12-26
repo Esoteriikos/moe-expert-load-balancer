@@ -73,13 +73,19 @@ def test_stress_covers_every_scenario(tmp_path):
     res = invoke("stress", "--trace", small_trace(tmp_path), *GRID, "--out", out)
     assert res.exit_code == 0, res.output
     seen = {(r["source"].split()[0], r["scenario"]) for r in read(out)}
-    costs = {"link half", "link double", "compute half", "compute double"}
-    assert {s for kind, s in seen if kind == "generated"} == costs | {
+    always = {
         "device lost",
+        "8 steps late",
+        "link half",
+        "link double",
+        "compute half",
+        "compute double",
+    }
+    assert {s for kind, s in seen if kind == "generated"} == always | {
         "burst 4 steps",
         "burst 32 steps",
     }
-    assert {s for kind, s in seen if kind == "some/model"} == costs | {"device lost"}
+    assert {s for kind, s in seen if kind == "some/model"} == always
     lost = [r for r in read(out) if r["scenario"] == "device lost" and r["policy"] == "static"]
     assert all(float(r["stall_s"]) > 0 for r in lost)
 
