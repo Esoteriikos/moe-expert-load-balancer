@@ -24,6 +24,10 @@ class Balancer(Protocol):
         """``history`` is ``[steps so far, experts]``."""
         ...
 
+    def lose_device(self, device: int, history: np.ndarray) -> None:
+        """``device`` is gone. Later calls to ``placement`` pass one device fewer."""
+        ...
+
 
 def round_robin(num_experts: int, num_devices: int) -> Placement:
     p = np.zeros((num_experts, num_devices), dtype=bool)
@@ -109,32 +113,68 @@ def relabel(new: Placement, old: Placement) -> Placement:
     return out
 
 
-class Static:
+def rehome(placement: Placement, device: int, counts: np.ndarray) -> Placement:
+    """Drop ``device`` and give every expert that lived only there a new one.
+
+    Heaviest first, each to the device with the least load by ``counts``. Everything that
+    survived stays where it is.
+    """
+    p = np.delete(placement, device, axis=1)
+    copies = np.maximum(p.sum(axis=1), 1)
+    loads = (counts / copies) @ p
+    orphans = np.flatnonzero(~p.any(axis=1))
+    for e in orphans[np.argsort(-counts[orphans], kind="stable")]:
+        d = int(np.argmin(loads))
+        p[e, d] = True
+        loads[d] += counts[e]
+    return p
+
+
+class Placed:
+    """Shared state: starts round-robin, and rehomes orphaned experts when a device is lost."""
+
+    _current: Placement | None = None
+
+    def _start(self, history: np.ndarray, num_devices: int) -> bool:
+        """Create the first placement. True if there was none."""
+        if self._current is not None:
+            return False
+        self._current = round_robin(history.shape[1], num_devices)
+        return True
+
+    def lose_device(self, device: int, history: np.ndarray) -> None:
+        self._current = rehome(self._current, device, history[-8:].mean(axis=0))
+
+
+class Static(Placed):
     """Round-robin, one copy each, never moves. The baseline."""
 
     name = "static"
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        return round_robin(history.shape[1], num_devices)
+        self._start(history, num_devices)
+        return self._current
+
+    def lose_device(self, device: int, history: np.ndarray) -> None:
+        # It never looks at load, so orphans are dealt out by number of experts held.
+        self._current = rehome(self._current, device, np.ones(history.shape[1]))
 
 
-class Replicate:
+class Replicate(Placed):
     """Static until ``warmup`` steps are seen, then adds replicas once and freezes."""
 
     def __init__(self, extra_slots: int, warmup: int = 8) -> None:
         self.extra_slots, self.warmup = extra_slots, warmup
         self.name = f"replicate(+{extra_slots})"
-        self._current: Placement | None = None
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        if self._current is None:
-            self._current = round_robin(history.shape[1], num_devices)
+        self._start(history, num_devices)
         if len(history) == self.warmup:
             self._current = add_replicas(history.mean(axis=0), self._current, self.extra_slots)
         return self._current
 
 
-class Rebalance:
+class Rebalance(Placed):
     """Repacks every ``every`` steps from the forecast load.
 
     It moves whether or not the move pays for itself.
@@ -144,12 +184,9 @@ class Rebalance:
         self.extra_slots, self.every = extra_slots, every
         self.forecast = forecast or LastWindow()
         self.name = f"rebalance(+{extra_slots},every={every})"
-        self._current: Placement | None = None
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        if self._current is None:
-            self._current = round_robin(history.shape[1], num_devices)
-        elif len(history) % self.every == 0:
+        if not self._start(history, num_devices) and len(history) % self.every == 0:
             counts = history[-self.forecast.span(history) :].mean(axis=0)
             self._current = relabel(pack(counts, num_devices, self.extra_slots), self._current)
         return self._current
@@ -180,24 +217,21 @@ def eplb_pack(counts: np.ndarray, num_devices: int, extra_slots: int) -> Placeme
     return p
 
 
-class Eplb:
+class Eplb(Placed):
     """EPLB run on a period, as vLLM and SGLang do. The existing tool to beat."""
 
     def __init__(self, extra_slots: int = 0, every: int = 8, window: int = 8) -> None:
         self.extra_slots, self.every, self.window = extra_slots, every, window
         self.name = f"eplb(+{extra_slots},every={every})"
-        self._current: Placement | None = None
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        if self._current is None:
-            self._current = round_robin(history.shape[1], num_devices)
-        elif len(history) % self.every == 0:
+        if not self._start(history, num_devices) and len(history) % self.every == 0:
             counts = history[-self.window :].mean(axis=0)
             self._current = eplb_pack(counts, num_devices, self.extra_slots)
         return self._current
 
 
-class Oracle:
+class Oracle(Placed):
     """Repacks before every step from that step's own counts, and pays for the moves.
 
     Not available to a real system. It shows the imbalance that perfect prediction
@@ -207,7 +241,6 @@ class Oracle:
     def __init__(self, future: np.ndarray, extra_slots: int = 0) -> None:
         self.future, self.extra_slots = future, extra_slots
         self.name = f"oracle(+{extra_slots})"
-        self._current: Placement | None = None
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         new = pack(self.future[len(history)], num_devices, self.extra_slots)
