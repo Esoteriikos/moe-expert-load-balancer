@@ -22,6 +22,13 @@ step        = max over d of (compute(d) + transfer(d)) + migration stall
 
 The factor 2 is dispatch and combine. The migration stall is the new weight bytes of the busiest receiver over the link bandwidth. Peaks are NVIDIA's published figures, cited in [`costs.py`](../src/moe_lb/costs.py). Achieved rates are 50% of peak FLOPs, 80% of memory bandwidth, 70% of link bandwidth and 20 microseconds per collective. Those four are assumptions, and `moe-lb validate` exists to test them.
 
+## Baselines
+
+- **Static**: experts dealt round-robin, one copy each, never moved.
+- **EPLB**: the global policy of [DeepSeek's load balancer](https://github.com/deepseek-ai/EPLB), run on a fixed period. The version here is tested to give the same placements as DeepSeek's source, which is kept in `tests/vendor/eplb`.
+- **Drop**: static placement with a capacity limit, as in GShard and Switch Transformer. It is fast because it discards work, so it is always reported with the share of assignments dropped.
+- **Oracle**: repacks every step knowing that step's load, and pays for the moves. It shows what perfect prediction leaves behind when moves are not rationed.
+
 ## Rejected
 
 - **Linear programming for placement.** Greedy packing stays within 8% of a lower bound in all but one tested case, where the bound is loose (17%). A swap pass closed most of the small gaps and none of the large one. The number of slots per device limits balance more than the packing rule does: without spare slots, a hot expert has to share its device with a full set of others.

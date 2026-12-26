@@ -49,7 +49,7 @@ def test_sweep_covers_every_combination(tmp_path):
     assert res.exit_code == 0, res.output
     with out.open() as f:
         rows = list(csv.DictReader(f))
-    assert len(rows) == 2 * 2 * 2 * 7  # sources, batch sizes, periods, policies
+    assert len(rows) == 2 * 2 * 2 * 8  # sources, batch sizes, periods, policies
     assert {r["source"] for r in rows} == {"some/model unit", "generated alpha=1 drift=0"}
     assert all(float(r["vs_static"]) == 1 for r in rows if r["policy"] == "static")
     assert "slower in 0 of 8" in res.output  # static against itself
