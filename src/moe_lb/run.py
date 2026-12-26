@@ -41,8 +41,8 @@ def compare(
 
     The balancers with ``+forecast`` average the load since it last shifted; the others
     average a fixed window. ``even`` replays the same token counts spread equally over the
-    experts, which is static placement without skew. Every row carries ``vs_static`` (step time ratio)
-    and ``recovered``, the share of the static-to-even gap that the balancer closed.
+    experts, which is static placement without skew. Every row carries ``vs_static`` (step
+    time ratio) and ``recovered``, the share of the static-to-even gap that was closed.
     """
 
     def run(make, load=loads, **kw):
