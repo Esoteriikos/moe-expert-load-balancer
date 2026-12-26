@@ -1,3 +1,4 @@
+import csv
 import json
 
 import numpy as np
@@ -34,3 +35,25 @@ def test_run_on_a_trace(tmp_path):
 def test_run_needs_one_source():
     assert invoke("run").exit_code == 2
     assert invoke("run", "--alpha", 1, "--device", "tpu").exit_code == 2
+
+
+def test_sweep_covers_every_combination(tmp_path):
+    picks = np.random.default_rng(0).integers(0, 8, (256, 2, 2))
+    meta = TraceMeta("some/model", 8, 2, 64, 32, "unit", [0, 1])
+    Trace(meta, np.zeros(256), np.arange(256), picks).write(tmp_path / "t.parquet")
+    out = tmp_path / "s.csv"
+    args = ["sweep", "--trace", tmp_path / "t.parquet", "--alpha", 1, "--steps", 12, "--out", out]
+    args += ["--tokens-per-step", 16, "--tokens-per-step", 32, "--devices", 4]
+    args += ["--device", "h100-ib", "--every", 2, "--every", 4]
+    res = invoke(*args)
+    assert res.exit_code == 0, res.output
+    with out.open() as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 2 * 2 * 2 * 7  # sources, batch sizes, periods, policies
+    assert {r["source"] for r in rows} == {"some/model unit", "generated alpha=1 drift=0"}
+    assert all(float(r["vs_static"]) == 1 for r in rows if r["policy"] == "static")
+    assert "slower in 0 of 8" in res.output  # static against itself
+
+
+def test_sweep_needs_a_source():
+    assert invoke("sweep").exit_code == 2

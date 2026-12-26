@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import itertools
 import json
 import subprocess
 from dataclasses import asdict
@@ -117,6 +119,89 @@ def run(
         }
         json_out.write_text(json.dumps(report, indent=2) + "\n")
         click.echo(f"\nwrote {json_out}")
+
+
+@main.command()
+@click.option("--trace", "traces", type=click.Path(path_type=Path, exists=True), multiple=True)
+@click.option("--alpha", "alphas", type=float, multiple=True, help="Generated loads.")
+@click.option("--drift-every", default=0, show_default=True, help="With --alpha.")
+@click.option("--steps", default=128, show_default=True, help="With --alpha.")
+@click.option("--tokens-per-step", type=int, multiple=True, default=(1024, 4096), show_default=True)
+@click.option("--devices", type=int, multiple=True, default=(4, 8), show_default=True)
+@click.option("--device", multiple=True, default=("h100-nvlink", "h100-ib"), show_default=True)
+@click.option("--every", type=int, multiple=True, default=(4, 8, 32), show_default=True)
+@click.option("--out", type=click.Path(path_type=Path), default=Path("results/sweep.csv"))
+def sweep(
+    traces: tuple[Path, ...],
+    alphas: tuple[float, ...],
+    drift_every: int,
+    steps: int,
+    tokens_per_step: tuple[int, ...],
+    devices: tuple[int, ...],
+    device: tuple[str, ...],
+    every: tuple[int, ...],
+    out: Path,
+) -> None:
+    """Run every balancer over all combinations of the given options, into one CSV.
+
+    Each option can be repeated. Reports how often each balancer is slower than static.
+    """
+    if not traces and not alphas:
+        raise click.UsageError("give at least one --trace or --alpha")
+    loaded = [Trace.read(p) for p in traces]
+    commit = git_commit()
+    records = []
+    for tokens in tokens_per_step:
+        sources = [
+            (
+                f"{t.meta.model} {t.meta.texts}",
+                t.loads(tokens),
+                ExpertShape(t.meta.hidden_size, t.meta.expert_intermediate_size),
+            )
+            for t in loaded
+        ] + [
+            (
+                f"generated alpha={a:g} drift={drift_every}",
+                synthetic_loads(steps, 4, 32, tokens, SYNTHETIC_TOP_K, a, drift_every),
+                SYNTHETIC_SHAPE,
+            )
+            for a in alphas
+        ]
+        for (source, loads, shape), n, name, k in itertools.product(
+            sources, devices, device, every
+        ):
+            # Replicas get one slot per device; history covers one period, at most 8 steps.
+            cfg = RunConfig(num_devices=n, extra_slots=n, every=k, window=min(k, 8))
+            rows = compare(loads, shape, device_costs(name), cfg)
+            for r in rows:
+                records.append(
+                    {
+                        "source": source,
+                        "steps": len(loads),
+                        "tokens_per_step": tokens,
+                        "devices": n,
+                        "device": name,
+                        "every": k,
+                        "lost_to_skew": lost_to_skew(rows),
+                        **r,
+                        "commit": commit,
+                    }
+                )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", newline="") as f:
+        writer = csv.DictWriter(f, records[0])
+        writer.writeheader()
+        writer.writerows(records)
+    ratios_of: dict[str, list[float]] = {}
+    for r in records:
+        ratios_of.setdefault(r["policy"], []).append(r["vs_static"])
+    for policy, ratios in ratios_of.items():
+        slower = sum(x > 1 for x in ratios)
+        click.echo(
+            f"{policy:20} step time vs static {min(ratios):.2f} to {max(ratios):.2f}, "
+            f"slower in {slower} of {len(ratios)}"
+        )
+    click.echo(f"wrote {out}: {len(records)} rows")
 
 
 def require_cuda() -> None:
