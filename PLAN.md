@@ -8,7 +8,7 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 Level 1 in progress. See "Levels" for what each one requires.
 
-- [ ] Simulator, balancers, cost model, tests, CI
+- [x] Simulator, balancers, cost model, tests, CI
 - [ ] Trace recording from a real MoE on CUDA
 - [ ] Validation against measured GPU step times
 - [ ] Skew sweep command
@@ -107,9 +107,11 @@ performs the real NCCL all-to-all.
   assumption made by DeepSeek's EPLB (https://github.com/deepseek-ai/EPLB).
 - 2026-12-25: migration stalls the step in full. Overlapping it with compute is a
   level 3 option.
-- 2026-12-25: greedy packing instead of a linear program. A test holds it within
-  5% of a lower bound that includes the per-device slot limit. The slot limit
-  matters more than the packing rule: without replica slots, a hot expert must
+- 2026-12-25: greedy packing instead of a linear program. Over the cases in
+  `tests/test_balancers.py` its busiest device stays within 8% of a lower bound
+  that includes the per-device slot limit, and within 17% in one case where that
+  bound is loose. A swap pass closed most of the smaller gaps and none of the
+  large one, so it was left out. The slot limit matters more than the packing rule: without replica slots, a hot expert must
   share its device with a full set of others, so some imbalance cannot be packed
   away.
 - 2026-12-26: traces and validation run the real model on CUDA, and cost
