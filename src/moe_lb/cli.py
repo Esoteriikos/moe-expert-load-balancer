@@ -148,5 +148,49 @@ def trace(
     click.echo(f"wrote {out}: {len(t)} tokens, {t.meta.num_layers} MoE layers")
 
 
+@main.command()
+@click.option("--trace", type=click.Path(path_type=Path, exists=True), required=True)
+@click.option("--device", default="h100-nvlink", show_default=True, help=", ".join(PRESETS))
+@click.option("--devices", default=4, show_default=True, help="Devices to place experts on.")
+@click.option("--tokens-per-step", default=4096, show_default=True)
+@click.option("--steps", default=8, show_default=True, help="Trace steps to time.")
+@click.option("--repeats", default=20, show_default=True, help="Timings per case; median kept.")
+@click.option("--out", type=click.Path(path_type=Path), default=Path("results/validation.json"))
+def validate(
+    trace: Path,
+    device: str,
+    devices: int,
+    tokens_per_step: int,
+    steps: int,
+    repeats: int,
+    out: Path,
+) -> None:
+    """Time real expert weights on the GPU and compare with the predicted step times.
+
+    Run directly, it compares compute only. Under torchrun with one GPU per device it
+    includes the all-to-all:
+
+    torchrun --nproc-per-node 4 --no-python moe-lb validate --trace T --devices 4
+    """
+    require_cuda()
+    from .validate import validate_on_cuda
+
+    try:
+        dev = device_costs(device)
+        report = validate_on_cuda(Trace.read(trace), dev, devices, tokens_per_step, steps, repeats)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    if report is None:  # not rank 0
+        return
+    report = {"commit": git_commit(), "constants": asdict(dev), **report}
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    ratio, absolute = report["ratio_error"], report["absolute_error"]
+    click.echo(f"{report['gpu']}, transfer included: {report['includes_transfer']}")
+    click.echo(f"step time ratio error: mean {ratio['mean']:.1%}, max {ratio['max']:.1%}")
+    click.echo(f"step time error: mean {absolute['mean']:.1%}, max {absolute['max']:.1%}")
+    click.echo(f"wrote {out}")
+
+
 if __name__ == "__main__":
     main()
