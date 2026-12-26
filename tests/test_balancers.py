@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 
 from moe_lb import balancers as B
+from moe_lb.forecast import SinceShift
 from moe_lb.synth import popularity
 
 
@@ -83,7 +84,7 @@ def test_balancers_see_only_the_past():
     a = rng.integers(0, 100, (24, 16))
     b = a.copy()
     b[12:] = rng.integers(0, 100, (12, 16))
-    for make in (lambda: B.Replicate(4, 4), lambda: B.Rebalance(4, 4, 4)):
+    for make in (lambda: B.Replicate(4, 4), lambda: B.Rebalance(4, 4, SinceShift())):
         x, y = make(), make()
         for s in range(13):
             assert np.array_equal(x.placement(a[:s], 4), y.placement(b[:s], 4))

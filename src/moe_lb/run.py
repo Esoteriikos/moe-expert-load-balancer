@@ -8,6 +8,7 @@ import numpy as np
 
 from . import balancers as B
 from .costs import DeviceCosts, ExpertShape
+from .forecast import LastWindow, SinceShift
 from .sim import simulate
 
 # Row order of compare(). Unlike the balancer names these do not carry settings.
@@ -17,6 +18,7 @@ POLICIES = (
     "eplb",
     "rebalance",
     "rebalance+replicas",
+    "rebalance+forecast",
     "oracle",
     "drop",
     "even",
@@ -37,9 +39,10 @@ def compare(
 ) -> list[dict[str, float | str]]:
     """One summary per balancer, ``static`` first and ``even`` last.
 
-    ``even`` replays the same token counts spread equally over the experts, which is
-    static placement without skew. Every row carries ``vs_static`` (step time ratio)
-    and ``recovered``, the share of the static-to-even gap that the balancer closed.
+    The balancers with ``+forecast`` average the load since it last shifted; the others
+    average a fixed window. ``even`` replays the same token counts spread equally over the
+    experts, which is static placement without skew. Every row carries ``vs_static`` (step
+    time ratio) and ``recovered``, the share of the static-to-even gap that was closed.
     """
 
     def run(make, load=loads, **kw):
@@ -50,8 +53,12 @@ def compare(
         run(lambda _: B.Static()),
         run(lambda _: B.Replicate(x, warmup=cfg.window)),
         run(lambda _: B.Eplb(x, cfg.every, cfg.window)),
-        run(lambda _: B.Rebalance(0, cfg.every, cfg.window)),
-        run(lambda _: B.Rebalance(x, cfg.every, cfg.window)),
+        run(lambda _: B.Rebalance(0, cfg.every, LastWindow(cfg.window))),
+        run(lambda _: B.Rebalance(x, cfg.every, LastWindow(cfg.window))),
+        run(
+            lambda _: B.Rebalance(x, cfg.every, SinceShift()),
+            name=f"rebalance(+{x},every={cfg.every},forecast)",
+        ),
         run(lambda layer: B.Oracle(loads[:, layer], x)),
         run(
             lambda _: B.Static(),
