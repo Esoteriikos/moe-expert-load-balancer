@@ -11,7 +11,16 @@ from .costs import DeviceCosts, ExpertShape
 from .sim import simulate
 
 # Row order of compare(). Unlike the balancer names these do not carry settings.
-POLICIES = ("static", "replicate", "rebalance", "rebalance+replicas", "oracle", "drop", "even")
+POLICIES = (
+    "static",
+    "replicate",
+    "eplb",
+    "rebalance",
+    "rebalance+replicas",
+    "oracle",
+    "drop",
+    "even",
+)
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,7 @@ def compare(
     rows = [
         run(lambda _: B.Static()),
         run(lambda _: B.Replicate(x, warmup=cfg.window)),
+        run(lambda _: B.Eplb(x, cfg.every, cfg.window)),
         run(lambda _: B.Rebalance(0, cfg.every, cfg.window)),
         run(lambda _: B.Rebalance(x, cfg.every, cfg.window)),
         run(lambda layer: B.Oracle(loads[:, layer], x)),

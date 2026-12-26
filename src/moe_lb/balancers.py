@@ -149,6 +149,48 @@ class Rebalance:
         return self._current
 
 
+def eplb_pack(counts: np.ndarray, num_devices: int, extra_slots: int) -> Placement:
+    """The global policy of DeepSeek's EPLB (https://github.com/deepseek-ai/EPLB).
+
+    Every device holds the same number of copies, so spare slots are rounded up to fill
+    the devices. Two copies of an expert may land on one device, which wastes a slot.
+    """
+    num_experts = len(counts)
+    slots = slots_per_device(num_experts, num_devices, extra_slots)
+    copies = np.ones(num_experts, dtype=np.int64)
+    expert_of = list(range(num_experts))
+    for _ in range(slots * num_devices - num_experts):
+        e = int(np.argmax(counts / copies))
+        copies[e] += 1
+        expert_of.append(e)
+    size = (counts / copies)[expert_of]
+    p = np.zeros((num_experts, num_devices), dtype=bool)
+    loads, held = np.zeros(num_devices), np.zeros(num_devices, dtype=np.int64)
+    for i in np.argsort(-size, kind="stable"):
+        d = int(np.argmin(np.where(held < slots, loads, np.inf)))
+        p[expert_of[i], d] = True
+        loads[d] += size[i]
+        held[d] += 1
+    return p
+
+
+class Eplb:
+    """EPLB run on a period, as vLLM and SGLang do. The existing tool to beat."""
+
+    def __init__(self, extra_slots: int = 0, every: int = 8, window: int = 8) -> None:
+        self.extra_slots, self.every, self.window = extra_slots, every, window
+        self.name = f"eplb(+{extra_slots},every={every})"
+        self._current: Placement | None = None
+
+    def placement(self, history: np.ndarray, num_devices: int) -> Placement:
+        if self._current is None:
+            self._current = round_robin(history.shape[1], num_devices)
+        elif len(history) % self.every == 0:
+            counts = history[-self.window :].mean(axis=0)
+            self._current = eplb_pack(counts, num_devices, self.extra_slots)
+        return self._current
+
+
 class Oracle:
     """Repacks before every step from that step's own counts, and pays for the moves.
 
