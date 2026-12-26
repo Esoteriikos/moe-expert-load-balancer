@@ -10,6 +10,9 @@ from . import balancers as B
 from .costs import DeviceCosts, ExpertShape
 from .sim import simulate
 
+# Row order of compare(). Unlike the balancer names these do not carry settings.
+POLICIES = ("static", "replicate", "rebalance", "rebalance+replicas", "oracle", "drop", "even")
+
 
 @dataclass(frozen=True)
 class RunConfig:
@@ -53,7 +56,8 @@ def compare(
     ]
     static, even = rows[0]["step_s"], rows[-1]["step_s"]
     gap = static - even
-    for r in rows:
+    for policy, r in zip(POLICIES, rows, strict=True):
+        r["policy"] = policy
         r["vs_static"] = r["step_s"] / static
         # Below a 0.1% gap there is no skew worth recovering and the ratio is noise.
         r["recovered"] = (static - r["step_s"]) / gap if gap > 1e-3 * static else float("nan")
