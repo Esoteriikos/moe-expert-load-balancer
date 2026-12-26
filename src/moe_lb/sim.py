@@ -56,9 +56,16 @@ def device_step_s(
 def migration(
     old: Placement, new: Placement, shape: ExpertShape, dev: DeviceCosts
 ) -> tuple[float, int]:
-    """(stall seconds, bytes moved). Devices receive in parallel; dropping is free."""
-    arriving = (new & ~old).sum(axis=0) * shape.weight_bytes
-    return float(arriving.max() / dev.link_bytes_per_s), int(arriving.sum())
+    """(stall seconds, bytes moved). Devices receive in parallel; dropping is free.
+
+    An expert with no copy left in ``old`` is read from host memory instead of the link.
+    """
+    arriving = new & ~old
+    alive = old.any(axis=1)
+    from_link = arriving[alive].sum(axis=0) * shape.weight_bytes
+    from_host = arriving[~alive].sum(axis=0) * shape.weight_bytes
+    seconds = from_link / dev.link_bytes_per_s + from_host / dev.host_bytes_per_s
+    return float(seconds.max()), int(arriving.sum()) * shape.weight_bytes
 
 
 @dataclass
@@ -75,10 +82,14 @@ class SimResult:
     assignments: int
 
     @property
+    def steps_s(self) -> np.ndarray:
+        """Seconds of each step, all layers."""
+        return (self.compute_s + self.transfer_s + self.migration_s).sum(axis=1)
+
+    @property
     def step_s(self) -> float:
         """Mean seconds per step, all layers."""
-        total = self.compute_s.sum() + self.transfer_s.sum() + self.migration_s.sum()
-        return float(total / len(self.compute_s))
+        return float(self.steps_s.mean())
 
     @property
     def dropped_fraction(self) -> float:
@@ -106,11 +117,13 @@ def simulate(
     num_devices: int,
     capacity_factor: float | None = None,
     name: str | None = None,
+    lose: tuple[int, int] | None = None,
 ) -> SimResult:
     """Replay ``loads`` ``[steps, layers, experts]``; one fresh balancer per layer.
 
     ``capacity_factor`` caps every expert at that multiple of the mean expert load
-    of the step and drops the excess.
+    of the step and drops the excess. ``lose = (step, device)`` takes a device away before
+    that step; experts that lived only there are reloaded from host memory.
     """
     steps, layers, _ = loads.shape
     compute, transfer, stall, imbalance = (np.zeros((steps, layers)) for _ in range(4))
@@ -119,9 +132,14 @@ def simulate(
         balancer = make_balancer(layer)
         name = name or balancer.name
         previous: Placement | None = None
+        devices = num_devices
         for s in range(steps):
             at = (s, layer)
-            placement = balancer.placement(loads[:s, layer], num_devices)
+            if lose and s == lose[0]:
+                balancer.lose_device(lose[1], loads[:s, layer])
+                previous = np.delete(previous, lose[1], axis=1)
+                devices -= 1
+            placement = balancer.placement(loads[:s, layer], devices)
             # The first placement is model loading, not migration.
             if previous is not None and placement is not previous:
                 stall[at], moved[at] = migration(previous, placement, shape, dev)

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .balancers import Placement, round_robin, slots_per_device
+from .balancers import Placed, Placement, slots_per_device
 from .costs import DeviceCosts, ExpertShape
 from .forecast import Forecast, SinceShift
 from .sim import device_step_s
@@ -63,7 +63,7 @@ def relieving_changes(
     return np.array(changes)
 
 
-class Payback:
+class Payback(Placed):
     """Changes the placement only where the forecast saving exceeds the transfer.
 
     Checked before every step; there is no rebalancing period to choose.
@@ -79,11 +79,9 @@ class Payback:
         self.shape, self.dev, self.extra_slots = shape, dev, extra_slots
         self.forecast = forecast or SinceShift()
         self.name = f"payback(+{extra_slots})"
-        self._current: Placement | None = None
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
-        if self._current is None:
-            self._current = round_robin(history.shape[1], num_devices)
+        self._start(history, num_devices)
         if len(history):
             horizon = self.forecast.span(history)
             self._current = self._improve(history[-horizon:].mean(axis=0), horizon)
