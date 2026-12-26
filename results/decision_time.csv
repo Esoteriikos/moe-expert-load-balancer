@@ -1,0 +1,13 @@
+source,experts,devices,policy,decisions,median_ms,p99_ms,machine,python,numpy,commit
+generated alpha=0.8 noisy-drift seed=0,32,4,eplb,95,0.128942,0.198188,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,32,4,rebalance+replicas,95,0.281819,0.538401,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,32,4,payback+forecast,95,1.28754,6.58276,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,64,8,eplb,95,0.248529,0.341821,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,64,8,rebalance+replicas,95,0.574202,0.701633,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,64,8,payback+forecast,95,4.85216,66.9961,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,128,16,eplb,95,0.504399,0.575498,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,128,16,rebalance+replicas,95,1.35709,1.42616,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,128,16,payback+forecast,95,11.7467,226.032,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,256,32,eplb,95,0.99686,1.0872,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,256,32,rebalance+replicas,95,3.95003,4.04498,Linux x86_64,3.13.18,2.5.5,5a2e7fc
+generated alpha=0.8 noisy-drift seed=0,256,32,payback+forecast,95,26.2206,1317.62,Linux x86_64,3.13.18,2.5.5,5a2e7fc
