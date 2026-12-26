@@ -3,6 +3,7 @@ import pytest
 
 from moe_lb import balancers as B
 from moe_lb.costs import PRESETS, DeviceCosts, ExpertShape, device_costs
+from moe_lb.forecast import LastWindow
 from moe_lb.run import RunConfig, compare, lost_to_skew
 from moe_lb.sim import device_compute_s, device_transfer_s, migration, simulate
 from moe_lb.synth import popularity, synthetic_loads
@@ -83,7 +84,9 @@ def test_replication_and_rebalancing_recover_stationary_skew():
 def test_drift_makes_frozen_replicas_stale():
     loads = synthetic_loads(96, 1, 32, 1024, 4, alpha=1.0, drift_every=16)
     frozen = run(loads, lambda _: B.Replicate(4, warmup=8)).imbalance[16:].mean()
-    moving = run(loads, lambda _: B.Rebalance(4, every=4, window=4)).imbalance[16:].mean()
+    moving = (
+        run(loads, lambda _: B.Rebalance(4, every=4, forecast=LastWindow(4))).imbalance[16:].mean()
+    )
     assert moving < 0.8 * frozen
 
 
@@ -91,7 +94,7 @@ def test_rebalancing_loses_when_weights_are_expensive_to_move():
     slow_link = DeviceCosts("slow", 600, 1e30, 1.0, 1.0, 1.0, 1.0, link_latency_s=0.0)
     loads = synthetic_loads(64, 1, 32, 64, 4, alpha=0.5)
     static = run(loads, lambda _: B.Static(), slow_link)
-    often = run(loads, lambda _: B.Rebalance(0, every=2, window=2), slow_link)
+    often = run(loads, lambda _: B.Rebalance(0, every=2, forecast=LastWindow(2)), slow_link)
     assert often.migration_s.sum() > 0
     assert often.step_s > static.step_s
 

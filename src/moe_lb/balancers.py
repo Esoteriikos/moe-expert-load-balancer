@@ -12,6 +12,8 @@ from typing import Protocol
 
 import numpy as np
 
+from .forecast import Forecast, LastWindow
+
 Placement = np.ndarray  # bool [experts, devices]
 
 
@@ -130,13 +132,14 @@ class Replicate:
 
 
 class Rebalance:
-    """Repacks every ``every`` steps from the mean counts of the last ``window``.
+    """Repacks every ``every`` steps from the forecast load.
 
     It moves whether or not the move pays for itself.
     """
 
-    def __init__(self, extra_slots: int = 0, every: int = 8, window: int = 8) -> None:
-        self.extra_slots, self.every, self.window = extra_slots, every, window
+    def __init__(self, extra_slots: int = 0, every: int = 8, forecast: Forecast | None = None):
+        self.extra_slots, self.every = extra_slots, every
+        self.forecast = forecast or LastWindow()
         self.name = f"rebalance(+{extra_slots},every={every})"
         self._current: Placement | None = None
 
@@ -144,7 +147,7 @@ class Rebalance:
         if self._current is None:
             self._current = round_robin(history.shape[1], num_devices)
         elif len(history) % self.every == 0:
-            counts = history[-self.window :].mean(axis=0)
+            counts = history[-self.forecast.span(history) :].mean(axis=0)
             self._current = relabel(pack(counts, num_devices, self.extra_slots), self._current)
         return self._current
 
