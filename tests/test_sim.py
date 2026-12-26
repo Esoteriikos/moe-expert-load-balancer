@@ -73,12 +73,12 @@ def test_static_time_matches_the_known_skew():
 
 def test_replication_and_rebalancing_recover_stationary_skew():
     loads = synthetic_loads(64, 2, 32, 1024, 4, alpha=1.0)
-    rows = {r["balancer"]: r for r in compare(loads, SHAPE, COMPUTE, RunConfig())}
+    rows = {r["policy"]: r for r in compare(loads, SHAPE, COMPUTE, RunConfig())}
     assert rows["static"]["recovered"] == 0
     assert rows["even"]["recovered"] == 1
-    assert rows["replicate(+4)"]["recovered"] > 0.4
-    assert rows["rebalance(+4,every=8)"]["recovered"] > 0.8
-    assert rows["oracle(+4)"]["imbalance"] <= rows["rebalance(+4,every=8)"]["imbalance"]
+    assert rows["replicate"]["recovered"] > 0.4
+    assert rows["rebalance+replicas"]["recovered"] > 0.8
+    assert rows["oracle"]["imbalance"] <= rows["rebalance+replicas"]["imbalance"]
 
 
 def test_drift_makes_frozen_replicas_stale():

@@ -6,15 +6,9 @@ from moe_lb.costs import H100, DeviceCosts, ExpertShape
 from moe_lb.forecast import LastWindow, SinceShift
 from moe_lb.payback import Payback, relieving_changes
 from moe_lb.sim import device_step_s, simulate
-from moe_lb.synth import synthetic_loads
+from moe_lb.synth import LOADS, synthetic_loads
 
 SHAPE = ExpertShape(1024, 512)
-LOADS = {
-    "steady": {},
-    "noisy": {"noise": 0.3},
-    "drift": {"drift_every": 32},
-    "noisy drift": {"drift_every": 32, "noise": 0.3},
-}
 
 
 def step_s(loads, make):

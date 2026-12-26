@@ -10,6 +10,14 @@ from __future__ import annotations
 
 import numpy as np
 
+# Named loads: arguments for synthetic_loads.
+LOADS: dict[str, dict] = {
+    "steady": {},
+    "noisy": {"noise": 0.3},
+    "drift": {"drift_every": 32},
+    "noisy-drift": {"drift_every": 32, "noise": 0.3},
+}
+
 
 def popularity(num_experts: int, alpha: float) -> np.ndarray:
     p = np.arange(1, num_experts + 1, dtype=np.float64) ** -alpha

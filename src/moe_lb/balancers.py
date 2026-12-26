@@ -18,8 +18,6 @@ Placement = np.ndarray  # bool [experts, devices]
 
 
 class Balancer(Protocol):
-    name: str
-
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         """``history`` is ``[steps so far, experts]``."""
         ...
@@ -149,8 +147,6 @@ class Placed:
 class Static(Placed):
     """Round-robin, one copy each, never moves. The baseline."""
 
-    name = "static"
-
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         self._start(history, num_devices)
         return self._current
@@ -165,7 +161,6 @@ class Replicate(Placed):
 
     def __init__(self, extra_slots: int, warmup: int = 8) -> None:
         self.extra_slots, self.warmup = extra_slots, warmup
-        self.name = f"replicate(+{extra_slots})"
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         self._start(history, num_devices)
@@ -183,7 +178,6 @@ class Rebalance(Placed):
     def __init__(self, extra_slots: int = 0, every: int = 8, forecast: Forecast | None = None):
         self.extra_slots, self.every = extra_slots, every
         self.forecast = forecast or LastWindow()
-        self.name = f"rebalance(+{extra_slots},every={every})"
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         if not self._start(history, num_devices) and len(history) % self.every == 0:
@@ -222,7 +216,6 @@ class Eplb(Placed):
 
     def __init__(self, extra_slots: int = 0, every: int = 8, window: int = 8) -> None:
         self.extra_slots, self.every, self.window = extra_slots, every, window
-        self.name = f"eplb(+{extra_slots},every={every})"
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         if not self._start(history, num_devices) and len(history) % self.every == 0:
@@ -240,7 +233,6 @@ class Oracle(Placed):
 
     def __init__(self, future: np.ndarray, extra_slots: int = 0) -> None:
         self.future, self.extra_slots = future, extra_slots
-        self.name = f"oracle(+{extra_slots})"
 
     def placement(self, history: np.ndarray, num_devices: int) -> Placement:
         new = pack(self.future[len(history)], num_devices, self.extra_slots)

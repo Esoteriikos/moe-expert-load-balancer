@@ -5,7 +5,6 @@ import numpy as np
 from click.testing import CliRunner
 
 from moe_lb.cli import main
-from moe_lb.run import POLICIES
 from moe_lb.trace import Trace, TraceMeta
 
 
@@ -19,7 +18,7 @@ def test_run_on_generated_loads(tmp_path):
     assert res.exit_code == 0, res.output
     assert "skew costs static placement" in res.output
     report = json.loads(out.read_text())
-    assert report["rows"][0]["balancer"] == "static"
+    assert report["rows"][0]["policy"] == "static"
     assert 0 < report["lost_to_skew"] < 1
 
 
@@ -38,23 +37,53 @@ def test_run_needs_one_source():
     assert invoke("run", "--alpha", 1, "--device", "tpu").exit_code == 2
 
 
-def test_sweep_covers_every_combination(tmp_path):
-    picks = np.random.default_rng(0).integers(0, 8, (256, 2, 2))
+def small_trace(tmp_path):
+    picks = np.random.default_rng(0).integers(0, 8, (512, 2, 2))
     meta = TraceMeta("some/model", 8, 2, 64, 32, "unit", [0, 1])
-    Trace(meta, np.zeros(256), np.arange(256), picks).write(tmp_path / "t.parquet")
+    Trace(meta, np.zeros(512), np.arange(512), picks).write(tmp_path / "t.parquet")
+    return tmp_path / "t.parquet"
+
+
+def read(path):
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
+GRID = ["--alpha", 1, "--load", "steady", "--load", "drift", "--seeds", 1, "--steps", 16]
+GRID += ["--tokens-per-step", 16, "--devices", 4]
+
+
+def test_sweep_covers_every_combination(tmp_path):
     out = tmp_path / "s.csv"
-    args = ["sweep", "--trace", tmp_path / "t.parquet", "--alpha", 1, "--steps", 12, "--out", out]
-    args += ["--tokens-per-step", 16, "--tokens-per-step", 32, "--devices", 4]
-    args += ["--device", "h100-ib", "--every", 2, "--every", 4]
-    res = invoke(*args)
+    args = ["--trace", small_trace(tmp_path), "--device", "h100-ib", "--every", 2, "--every", 4]
+    res = invoke("sweep", *args, *GRID, "--out", out)
     assert res.exit_code == 0, res.output
-    with out.open() as f:
-        rows = list(csv.DictReader(f))
-    assert len(rows) == 2 * 2 * 2 * len(POLICIES)  # sources, batch sizes, periods, policies
-    assert {r["source"] for r in rows} == {"some/model unit", "generated alpha=1 drift=0"}
+    rows = read(out)
+    assert len(rows) == 3 * 2 * 11  # sources, periods, policies and references
+    assert {r["source"] for r in rows} == {
+        "some/model unit",
+        "generated alpha=1 steady seed=0",
+        "generated alpha=1 drift seed=0",
+    }
     assert all(float(r["vs_static"]) == 1 for r in rows if r["policy"] == "static")
-    assert "slower in 0 of 8" in res.output  # static against itself
 
 
-def test_sweep_needs_a_source():
+def test_stress_covers_every_scenario(tmp_path):
+    out = tmp_path / "s.csv"
+    res = invoke("stress", "--trace", small_trace(tmp_path), *GRID, "--out", out)
+    assert res.exit_code == 0, res.output
+    seen = {(r["source"].split()[0], r["scenario"]) for r in read(out)}
+    costs = {"link half", "link double", "compute half", "compute double"}
+    assert {s for kind, s in seen if kind == "generated"} == costs | {
+        "device lost",
+        "burst 4 steps",
+        "burst 32 steps",
+    }
+    assert {s for kind, s in seen if kind == "some/model"} == costs | {"device lost"}
+    lost = [r for r in read(out) if r["scenario"] == "device lost" and r["policy"] == "static"]
+    assert all(float(r["stall_s"]) > 0 for r in lost)
+
+
+def test_experiments_need_a_source():
     assert invoke("sweep").exit_code == 2
+    assert invoke("stress").exit_code == 2
