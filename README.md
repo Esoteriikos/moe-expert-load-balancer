@@ -24,29 +24,7 @@ uv run --no-sync moe-lb run --trace data/traces/granite-3.1-1b-a400m-base_wikite
 
 `moe-lb trace` runs [Granite 3.1 1B-A400M](https://huggingface.co/ibm-granite/granite-3.1-1b-a400m-base) (24 layers, 32 experts, 8 per token) over 262,144 tokens of WikiText-2. Choose another model with `--model`; Granite-MoE, OLMoE, Mixtral and Qwen3-MoE are supported.
 
-## Results
-
-The commands behind every row, in order, are in [`docs/gpu-runbook.md`](docs/gpu-runbook.md).
-
-### Predicted against measured step time
-
-`moe-lb validate` times the real expert weights of the most skewed layer under three placements and compares them with the prediction.
-
-| Mode | Ratio error | Step time error | Hardware | Commit |
-|---|---|---|---|---|
-| Compute, one GPU | | | | |
-| Compute and NCCL all-to-all, four GPUs | | | | |
-
-### Throughput under skew
-
-Step time relative to static placement on 4 H100s over NVLink, 4,096 tokens per step.
-
-| Trace | Lost to skew | Replicate | Rebalance | Rebalance with replicas | Trace hardware | Commit |
-|---|---|---|---|---|---|---|
-| Granite 1B-A400M, WikiText-2 | | | | | | |
-| Granite 1B-A400M, IMDB | | | | | | |
-| OLMoE 1B-7B, WikiText-2 | | | | | | |
-| OLMoE 1B-7B, IMDB | | | | | | |
+The full list of GPU commands, with the file each one writes, is in [`docs/gpu-runbook.md`](docs/gpu-runbook.md).
 
 ## Design
 
@@ -58,7 +36,7 @@ The hard problem is deciding which experts to copy or move from the routing seen
 - **Near-optimal packing without a solver.** Greedy packing is checked against a lower bound that includes the slots per device.
 - **Fewer moves for the same balance.** Devices are interchangeable, so a new placement is matched to the old one before any move is charged.
 
-[`docs/writeup.md`](docs/writeup.md) has the full cost model, the alternatives tried, and the trade-offs.
+[`docs/writeup.md`](docs/writeup.md) has the full cost model and the alternatives tried.
 
 ## Licence
 
